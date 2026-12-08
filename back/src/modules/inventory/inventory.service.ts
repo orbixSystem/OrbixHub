@@ -12,6 +12,8 @@ import type { Env } from '../../common/config/env.schema';
 import { TenantContext } from '../../common/database/tenant-context';
 import { AuditAction, AuditService } from '../../common/audit/audit.service';
 import { BillingService } from '../billing/billing.service';
+import { TenancyService } from '../tenancy/tenancy.service';
+import { VocabularyService } from '../../verticals/vocabulary.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { crossedIntoLowStock } from './low-stock';
 import { computeReconcile } from './stock-reconcile';
@@ -23,6 +25,7 @@ import {
 import {
   INVENTORY_CONFIG_KEY,
   INVENTORY_MODULE_KEY,
+  type ItemFieldConfig,
   InventoryConfig,
   mergeInventoryConfig,
   skuBaseFromName,
@@ -69,6 +72,8 @@ export class InventoryService {
     private readonly tenant: TenantContext,
     private readonly repo: InventoryRepository,
     private readonly billing: BillingService,
+    private readonly tenancy: TenancyService,
+    private readonly vocabulary: VocabularyService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly catalogStore: CatalogProductStore,
@@ -82,9 +87,22 @@ export class InventoryService {
       tenantId,
       INVENTORY_MODULE_KEY,
     );
-    return mergeInventoryConfig(
+    const saved = mergeInventoryConfig(
       settings[INVENTORY_CONFIG_KEY] as Partial<InventoryConfig> | undefined,
     );
+
+    // Se o tenant já tem itemFields customizados, usa eles.
+    if (saved.itemFields.length > 0) return saved;
+
+    // Senão, deriva defaults da vertical (mesmo vocab que o front consulta para
+    // decidir se mostra o campo). Padrão idêntico ao CustomersService.getConfig.
+    const vertical = await this.tenancy.getTenantVertical(tenantId);
+    const vocab = this.vocabulary.vocab(vertical);
+    const defaults: ItemFieldConfig[] = [];
+    if (vocab['inventory.campos.modelo']) {
+      defaults.push({ key: 'modelo', label: 'Modelo', type: 'text', required: false });
+    }
+    return { ...saved, itemFields: defaults };
   }
 
   async updateConfig(
