@@ -37,6 +37,7 @@ export const EQUIPAMENTOS: PacoteVertical = {
     'os.status.concluida': 'Serviço concluído',
     'os.status.a_receber': 'A receber',
     'os.status.entregue': 'Serviço entregue',
+    'os.status.garantia': 'Em garantia',
     'os.status.cancelada': 'OS cancelada',
 
     // Hints contextuais para formulários de OS
