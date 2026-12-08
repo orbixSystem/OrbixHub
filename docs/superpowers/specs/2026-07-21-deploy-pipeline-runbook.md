@@ -15,7 +15,8 @@ push na master
    ├─ test:          lint + testes unitários do backend  (portão)
    ├─ build-backend: monta a imagem Docker (back/Dockerfile) e publica no GHCR
    ├─ build-front:   flutter build web  (artefato)
-   └─ deploy:        entra na EC2 via Tailscale e roda scripts/deploy/remote-deploy.sh
+   └─ deploy:        abre a porta 22 só pro IP do runner, entra na EC2 por SSH,
+                     roda scripts/deploy/remote-deploy.sh e fecha a porta no fim
                         ├─ pg_dump (backup)         → /home/ubuntu/backups
                         ├─ prisma migrate deploy    (como app_migrator)
                         ├─ troca o container do backend
@@ -44,17 +45,20 @@ A EC2 só **recebe o pronto**.
 
 ## 3. Ligar o pipeline — configuração ÚNICA
 
-### 3.1 Tailscale (rede privada CI ↔ EC2)
-1. Crie conta grátis em https://tailscale.com (login com Google/GitHub).
-2. **Na EC2**, instale e conecte:
-   ```bash
-   curl -fsSL https://tailscale.com/install.sh | sh
-   sudo tailscale up
-   # anote o IP tailscale da máquina (100.x.y.z):
-   tailscale ip -4
-   ```
-3. Gere uma **Auth key** (Settings → Keys → Generate auth key; marque *Ephemeral* e
-   *Reusable*). Guarde — vira o secret `TS_AUTHKEY`.
+### 3.1 Acesso do CI à porta 22 (sem Tailscale desde 12/2026)
+O Tailscale saiu por falta de orçamento. A porta 22 da EC2 continua **fechada para o
+mundo**: o próprio job libera só o IP do runner e tira a regra no fim.
+
+- O job assume a role `orbix-github-deploy` por **OIDC** (provedor
+  `token.actions.githubusercontent.com` na conta). Nenhuma chave AWS fica guardada no
+  GitHub. A role só pode ser assumida pela branch `main` deste repositório e só tem
+  permissão de abrir/fechar regra no SG `sg-05f7c52296a319906` (o do Hub).
+- A regra temporária leva a descrição `gh-actions-deploy run <id>`. Se um job morrer
+  sem limpar, o próximo deploy remove a sobra antes de abrir a sua.
+- O deploy entra por `hub.orbixsystem.com`, não pelo IP: a EC2 não tem Elastic IP e
+  o IP muda se a instância for parada e ligada.
+- Se o deploy der `AccessDenied` no passo "Credencial AWS (OIDC)", confira se rodou
+  a partir da `main` (dispatch de outra branch é recusado de propósito).
 
 ### 3.2 Chave SSH de deploy (o CI entra na EC2 com ela)
 Gere um par **só para deploy** (não reutilize sua chave pessoal):
@@ -73,9 +77,7 @@ loginctl enable-linger ubuntu
 ### 3.4 Secrets no GitHub (repo → Settings → Secrets and variables → Actions)
 | Secret | Valor |
 |---|---|
-| `TS_AUTHKEY` | auth key do Tailscale (§3.1) |
 | `DEPLOY_SSH_KEY` | conteúdo da chave **privada** `deploy_key` (§3.2) |
-| `DEPLOY_HOST` | IP tailscale da EC2 (`100.x.y.z`) ou o nome MagicDNS |
 | `DEPLOY_USER` | `ubuntu` |
 
 > GHCR não precisa de secret extra: o próprio `GITHUB_TOKEN` do workflow faz o login
