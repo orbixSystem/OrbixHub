@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Os 11 status da OS, em ordem de fluxo.
+/// Os 12 status da OS, em ordem de fluxo.
 const osStatuses = <String>[
   'aberta',
   'aguardando_aprovacao',
@@ -12,6 +12,7 @@ const osStatuses = <String>[
   'concluida',
   'a_receber',
   'entregue',
+  'garantia',
   'cancelada',
 ];
 
@@ -38,6 +39,8 @@ String osStatusLabel(String status) {
       return 'A receber';
     case 'entregue':
       return 'Entregue';
+    case 'garantia':
+      return 'Em garantia';
     case 'cancelada':
       return 'Cancelada';
     default:
@@ -72,6 +75,8 @@ Color osStatusColor(String status) {
       return const Color(0xFF0EA5E9); // azul claro — aguardando pagamento
     case 'entregue':
       return const Color(0xFF64748B); // slate — arquivada
+    case 'garantia':
+      return const Color(0xFFF59E0B); // amarelo — retorno sob garantia
     case 'cancelada':
       return const Color(0xFFE5484D); // vermelho
     case 'aguardando_aprovacao':
@@ -110,6 +115,8 @@ Color osStatusInk(String status, Brightness brightness) {
       return claro ? const Color(0xFF0369A1) : const Color(0xFF38BDF8);
     case 'entregue':
       return claro ? const Color(0xFF58667A) : const Color(0xFFA3AEBD);
+    case 'garantia':
+      return claro ? const Color(0xFF92400E) : const Color(0xFFFBBF24);
     case 'cancelada':
       return claro ? const Color(0xFFC61C22) : const Color(0xFFF09496);
     case 'aguardando_aprovacao':
@@ -132,7 +139,8 @@ const Map<String, List<String>> osTransitions = {
   'sem_conserto': ['entregue', 'cancelada'],
   'concluida': ['a_receber', 'entregue', 'em_execucao'],
   'a_receber': ['entregue', 'em_execucao'],
-  'entregue': ['em_execucao'],
+  'entregue': ['garantia', 'em_execucao'],
+  'garantia': ['em_execucao', 'cancelada'],
   'cancelada': ['aberta'],
 };
 
@@ -150,6 +158,7 @@ const Map<String, List<String>> osTransitions = {
 /// voltava a aparecer numa OS finalizada — reabrindo-a por baixo dos panos.
 bool osEhReabertura(String de, String para) =>
     (de == 'cancelada' && para == 'aberta') ||
+    (de == 'entregue' && para == 'garantia') ||
     ((de == 'concluida' || de == 'a_receber' || de == 'entregue') &&
         para == 'em_execucao');
 
@@ -282,6 +291,7 @@ List<String> osRealStatusesOf(OsSimpleStatus s) => switch (s) {
           'em_execucao',
           'aguardando_pecas',
           'pendente',
+          'garantia',
         ],
       OsSimpleStatus.finalizada => const [
           'concluida',
@@ -362,6 +372,8 @@ IconData osStatusIcon(String status) {
       return Icons.payments_rounded;
     case 'entregue':
       return Icons.verified_rounded;
+    case 'garantia':
+      return Icons.shield_rounded;
     case 'cancelada':
       return Icons.cancel_rounded;
     default:

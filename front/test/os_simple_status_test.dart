@@ -80,7 +80,7 @@ void main() {
       // Reabrir em `aberta` devolveria a peça à prateleira e tentaria baixá-la
       // de novo a cada correção — e uma peça vendida no meio disso deixaria a
       // baixa de volta falhando em silêncio.
-      expect(osTransitions['entregue'], ['em_execucao']);
+      expect(osTransitions['entregue'], ['garantia', 'em_execucao']);
       expect(osTransitions['concluida'], contains('em_execucao'));
     });
 

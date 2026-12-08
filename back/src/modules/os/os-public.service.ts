@@ -27,6 +27,7 @@ const STATUS_LABELS_FALLBACK: Record<string, string> = {
   concluida: 'Serviço concluído',
   a_receber: 'A receber',
   entregue: 'Serviço entregue',
+  garantia: 'Em garantia',
   cancelada: 'OS cancelada',
 };
 
