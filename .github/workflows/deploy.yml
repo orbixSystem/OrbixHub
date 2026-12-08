@@ -107,21 +107,21 @@ jobs:
           path: front/build/web
           retention-days: 3
 
-  # 4) Deploy na EC2 via Tailscale (sem porta aberta pro mundo).
+  # 4) Deploy na EC2 via SSH direto.
+  #    O job assume a role AWS orbix-github-deploy por OIDC (só main deste repo,
+  #    só mexe no SG do Hub), libera o IP do runner na porta 22, faz o deploy
+  #    por hub.orbixsystem.com e revoga a regra no fim — mesmo se falhar.
+  #    Sobra de job que morreu é limpa no deploy seguinte.
+  #    Secrets TS_AUTHKEY e DEPLOY_HOST deixaram de ser usados.
   deploy:
     needs: [build-backend, build-front]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
+      id-token: write           # OIDC para assumir a role AWS
     steps:
       - uses: actions/checkout@v4
-
-      - name: Conecta na Tailnet
-        uses: tailscale/github-action@v3
-        with:
-          authkey: ${{ secrets.TS_AUTHKEY }}
-          # ephemeral: o node do CI some depois; sem sujeira na tailnet.
 
       - name: Baixa o Flutter web
         uses: actions/download-artifact@v4
@@ -135,10 +135,44 @@ jobs:
           echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
+      - name: Assume role AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-2
+
+      - name: Libera SSH no Security Group
+        id: sg
+        env:
+          SG_ID: ${{ secrets.DEPLOY_SG_ID }}
+        run: |
+          set -euo pipefail
+          RUNNER_IP=$(curl -sf https://checkip.amazonaws.com)
+          echo "runner_ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
+          # Limpa regras de deploys anteriores que falharam (sobras)
+          echo "== limpando regras antigas de gha-deploy =="
+          aws ec2 describe-security-group-rules \
+            --filter "Name=group-id,Values=${SG_ID}" \
+            --query "SecurityGroupRules[?Description!=null && contains(Description,'gha-deploy-')].[SecurityGroupRuleId]" \
+            --output text | while read -r rule_id; do
+              [ -n "$rule_id" ] && aws ec2 revoke-security-group-ingress \
+                --group-id "${SG_ID}" \
+                --security-group-rule-ids "$rule_id" 2>/dev/null || true
+            done
+
+          # Libera SSH pro runner atual
+          echo "== liberando ${RUNNER_IP}/32 na porta 22 =="
+          aws ec2 authorize-security-group-ingress \
+            --group-id "${SG_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${RUNNER_IP}/32,Description=gha-deploy-${GITHUB_RUN_ID}}]"
+
+          sleep 5   # propagar a regra
+
       - name: Deploy
         env:
-          HOST: ${{ secrets.DEPLOY_HOST }}          # IP tailscale ou MagicDNS da EC2
-          USER: ${{ secrets.DEPLOY_USER }}          # ubuntu
+          HOST: hub.orbixsystem.com
+          USER: ${{ secrets.DEPLOY_USER }}
           IMAGE_REF: ${{ needs.build-backend.outputs.image_ref }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -163,3 +197,18 @@ jobs:
           echo "== confere pela borda publica =="
           curl -fsS https://hub.orbixsystem.com/api/health | grep -q '"status":"ok"'
           echo "deploy OK"
+
+      - name: Revoga regra de SSH do SG
+        if: always()
+        env:
+          SG_ID: ${{ secrets.DEPLOY_SG_ID }}
+        run: |
+          # Revoga TODAS as regras gha-deploy-* (este run + sobras de anteriores)
+          aws ec2 describe-security-group-rules \
+            --filter "Name=group-id,Values=${SG_ID}" \
+            --query "SecurityGroupRules[?Description!=null && contains(Description,'gha-deploy-')].[SecurityGroupRuleId]" \
+            --output text | while read -r rule_id; do
+              [ -n "$rule_id" ] && aws ec2 revoke-security-group-ingress \
+                --group-id "${SG_ID}" \
+                --security-group-rule-ids "$rule_id" 2>/dev/null || true
+            done
