@@ -1,6 +1,7 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { BillingModule } from '../billing/billing.module';
 import { SettingsModule } from '../settings/settings.module';
+import { TenancyModule } from '../tenancy/tenancy.module';
 import { SettingsSectionRegistry } from '../settings/settings.section-registry';
 import { InventoryController } from './inventory.controller';
 import { InventoryService } from './inventory.service';
@@ -19,7 +20,7 @@ import { catalogProviderFactory } from './catalog/catalog.providers';
  * para a futura OS consumir ("aponta, não invade").
  */
 @Module({
-  imports: [BillingModule, SettingsModule],
+  imports: [BillingModule, SettingsModule, TenancyModule],
   controllers: [InventoryController],
   providers: [
     InventoryService,
