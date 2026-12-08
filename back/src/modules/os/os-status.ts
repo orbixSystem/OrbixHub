@@ -1,4 +1,4 @@
-/** Os 11 estados do workflow da OS, em ordem de fluxo. */
+/** Os 12 estados do workflow da OS, em ordem de fluxo. */
 export const OS_STATUSES = [
   'aberta',
   'aguardando_aprovacao',
@@ -10,6 +10,7 @@ export const OS_STATUSES = [
   'concluida',
   'a_receber',
   'entregue',
+  'garantia',
   'cancelada',
 ] as const;
 export type OsStatus = (typeof OS_STATUSES)[number];

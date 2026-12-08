@@ -39,10 +39,10 @@ function makeService(item: Item) {
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as never;
   const noop = {} as never;
 
-  // Ordem do construtor: tenant, repo, billing, audit, notifications,
-  // catalogStore, catalog, env (ver inventory.service.ts).
+  // Ordem do construtor: tenant, repo, billing, tenancy, vocabulary,
+  // audit, notifications, catalogStore, catalog, env (ver inventory.service.ts).
   const svc = new InventoryService(
-    tenant, repo, noop, audit, notifications, noop, noop, noop,
+    tenant, repo, noop, noop, noop, audit, notifications, noop, noop, noop,
   );
   return { svc, notify };
 }

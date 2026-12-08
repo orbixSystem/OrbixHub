@@ -88,6 +88,7 @@ const STATUS_LABELS_FALLBACK: Record<OsStatus, string> = {
   concluida: 'Serviço concluído',
   a_receber: 'A receber',
   entregue: 'Serviço entregue',
+  garantia: 'Em garantia',
   cancelada: 'OS cancelada',
 };
 
@@ -143,7 +144,8 @@ const TRANSITIONS: Record<OsStatus, OsStatus[]> = {
   sem_conserto: ['entregue', 'cancelada'],
   concluida: ['a_receber', 'entregue', 'em_execucao'],
   a_receber: ['entregue', 'em_execucao'],
-  entregue: ['em_execucao'],
+  entregue: ['garantia', 'em_execucao'],
+  garantia: ['em_execucao', 'cancelada'],
   cancelada: ['aberta'],
 };
 
@@ -173,6 +175,7 @@ const REABREM_EM_EXECUCAO: ReadonlySet<OsStatus> = new Set([
 
 const isReopen = (from: OsStatus, to: OsStatus): boolean =>
   (from === 'cancelada' && to === 'aberta') ||
+  (from === 'entregue' && to === 'garantia') ||
   (REABREM_EM_EXECUCAO.has(from) && to === 'em_execucao');
 
 /**

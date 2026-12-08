@@ -633,7 +633,10 @@ describe('Inventory — Produtos (e2e)', () => {
       // read config is allowed (inventory.read)
       const readCfg = await getConfig(mech.access);
       expect(readCfg.status).toBe(200);
-      expect(readCfg.body.itemFields).toEqual([]);
+      // A vertical default (equipamentos) deriva o campo "modelo" do vocab.
+      expect(readCfg.body.itemFields).toEqual([
+        { key: 'modelo', label: 'Modelo', type: 'text', required: false },
+      ]);
     });
   });
 
