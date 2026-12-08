@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Roda NA EC2 (chamado pelo GitHub Actions via SSH/Tailscale).
+# Roda NA EC2 (chamado pelo GitHub Actions via SSH no IP publico).
 # Faz o deploy do backend em container podman de forma segura:
 # pull -> backup do banco -> migrations -> troca o container -> healthcheck
 # -> rollback automatico se falhar -> limpa imagens antigas (disco de 8 GB).
