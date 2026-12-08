@@ -107,51 +107,21 @@ jobs:
           path: front/build/web
           retention-days: 3
 
-  # 4) Deploy na EC2 por SSH no IP publico. A porta 22 continua FECHADA para o
-  #    mundo: o job libera so o IP deste runner no Security Group do Hub e tira
-  #    a regra no fim, mesmo se o deploy falhar. A credencial AWS vem por OIDC
-  #    (role orbix-github-deploy, que so a main deste repo assume e que so mexe
-  #    neste SG) — nenhuma chave guardada. Antes era Tailscale; saiu em 12/2026.
+  # 4) Deploy na EC2 via SSH direto.
+  #    O job assume a role AWS orbix-github-deploy por OIDC (só main deste repo,
+  #    só mexe no SG do Hub), libera o IP do runner na porta 22, faz o deploy
+  #    por hub.orbixsystem.com e revoga a regra no fim — mesmo se falhar.
+  #    Sobra de job que morreu é limpa no deploy seguinte.
+  #    Secrets TS_AUTHKEY e DEPLOY_HOST deixaram de ser usados.
   deploy:
     needs: [build-backend, build-front]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
-      id-token: write   # OIDC -> role da AWS
-    env:
-      AWS_REGION: us-east-2
-      DEPLOY_SG: sg-05f7c52296a319906   # SG da EC2 do Hub (orbix-prod)
-      SG_RULE_DESC: gh-actions-deploy   # marca das regras temporarias
+      id-token: write           # OIDC para assumir a role AWS
     steps:
       - uses: actions/checkout@v4
-
-      - name: Credencial AWS (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::276571118320:role/orbix-github-deploy
-          aws-region: us-east-2
-
-      - name: Libera a porta 22 so para este runner
-        id: sg
-        run: |
-          set -euo pipefail
-          # Sobra de um job que morreu sem limpar (runner derrubado, credencial
-          # vencida). O concurrency garante que nao ha outro deploy rodando agora.
-          OLD=$(aws ec2 describe-security-group-rules \
-            --filters "Name=group-id,Values=${DEPLOY_SG}" \
-            --query "SecurityGroupRules[?starts_with(Description||'','${SG_RULE_DESC}')].SecurityGroupRuleId" \
-            --output text)
-          if [ -n "$OLD" ]; then
-            echo "removendo regra esquecida: $OLD"
-            aws ec2 revoke-security-group-ingress --group-id "$DEPLOY_SG" --security-group-rule-ids $OLD > /dev/null
-          fi
-          IP=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
-          RULE=$(aws ec2 authorize-security-group-ingress --group-id "$DEPLOY_SG" \
-            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${IP}/32,Description=${SG_RULE_DESC} run ${{ github.run_id }}}]" \
-            --query 'SecurityGroupRules[0].SecurityGroupRuleId' --output text)
-          echo "rule_id=$RULE" >> "$GITHUB_OUTPUT"
-          echo "porta 22 liberada para ${IP}/32 ($RULE)"
 
       - name: Baixa o Flutter web
         uses: actions/download-artifact@v4
@@ -165,12 +135,44 @@ jobs:
           echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
+      - name: Assume role AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-2
+
+      - name: Libera SSH no Security Group
+        id: sg
+        env:
+          SG_ID: ${{ secrets.DEPLOY_SG_ID }}
+        run: |
+          set -euo pipefail
+          RUNNER_IP=$(curl -sf https://checkip.amazonaws.com)
+          echo "runner_ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
+          # Limpa regras de deploys anteriores que falharam (sobras)
+          echo "== limpando regras antigas de gha-deploy =="
+          aws ec2 describe-security-group-rules \
+            --filter "Name=group-id,Values=${SG_ID}" \
+            --query "SecurityGroupRules[?Description!=null && contains(Description,'gha-deploy-')].[SecurityGroupRuleId]" \
+            --output text | while read -r rule_id; do
+              [ -n "$rule_id" ] && aws ec2 revoke-security-group-ingress \
+                --group-id "${SG_ID}" \
+                --security-group-rule-ids "$rule_id" 2>/dev/null || true
+            done
+
+          # Libera SSH pro runner atual
+          echo "== liberando ${RUNNER_IP}/32 na porta 22 =="
+          aws ec2 authorize-security-group-ingress \
+            --group-id "${SG_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${RUNNER_IP}/32,Description=gha-deploy-${GITHUB_RUN_ID}}]"
+
+          sleep 5   # propagar a regra
+
       - name: Deploy
         env:
-          # DNS aponta direto pro IP publico da EC2. Nao troque pelo IP: ele nao
-          # e Elastic IP e muda se a instancia for parada e ligada de novo.
           HOST: hub.orbixsystem.com
-          USER: ${{ secrets.DEPLOY_USER }}          # ubuntu
+          USER: ${{ secrets.DEPLOY_USER }}
           IMAGE_REF: ${{ needs.build-backend.outputs.image_ref }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -196,9 +198,17 @@ jobs:
           curl -fsS https://hub.orbixsystem.com/api/health | grep -q '"status":"ok"'
           echo "deploy OK"
 
-      - name: Fecha a porta 22
-        if: always() && steps.sg.outputs.rule_id != ''
+      - name: Revoga regra de SSH do SG
+        if: always()
+        env:
+          SG_ID: ${{ secrets.DEPLOY_SG_ID }}
         run: |
-          aws ec2 revoke-security-group-ingress --group-id "$DEPLOY_SG" \
-            --security-group-rule-ids "${{ steps.sg.outputs.rule_id }}" > /dev/null
-          echo "regra ${{ steps.sg.outputs.rule_id }} removida"
+          # Revoga TODAS as regras gha-deploy-* (este run + sobras de anteriores)
+          aws ec2 describe-security-group-rules \
+            --filter "Name=group-id,Values=${SG_ID}" \
+            --query "SecurityGroupRules[?Description!=null && contains(Description,'gha-deploy-')].[SecurityGroupRuleId]" \
+            --output text | while read -r rule_id; do
+              [ -n "$rule_id" ] && aws ec2 revoke-security-group-ingress \
+                --group-id "${SG_ID}" \
+                --security-group-rule-ids "$rule_id" 2>/dev/null || true
+            done

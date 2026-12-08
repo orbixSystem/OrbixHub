@@ -52,13 +52,16 @@ mundo**: o próprio job libera só o IP do runner e tira a regra no fim.
 - O job assume a role `orbix-github-deploy` por **OIDC** (provedor
   `token.actions.githubusercontent.com` na conta). Nenhuma chave AWS fica guardada no
   GitHub. A role só pode ser assumida pela branch `main` deste repositório e só tem
-  permissão de abrir/fechar regra no SG `sg-05f7c52296a319906` (o do Hub).
-- A regra temporária leva a descrição `gh-actions-deploy run <id>`. Se um job morrer
-  sem limpar, o próximo deploy remove a sobra antes de abrir a sua.
+  permissão de abrir/fechar regra no SG `sg-05f7c52296a319906` (o do Hub). O ARN da
+  role e o id do SG ficam nos secrets `AWS_DEPLOY_ROLE_ARN` e `DEPLOY_SG_ID` (§3.4).
+- A regra temporária leva a descrição `gha-deploy-<run id>`. No fim o job revoga
+  todas as regras com essa marca; se um job morrer sem limpar, o próximo deploy
+  remove a sobra antes de abrir a sua.
 - O deploy entra por `hub.orbixsystem.com`, não pelo IP: a EC2 não tem Elastic IP e
   o IP muda se a instância for parada e ligada.
-- Se o deploy der `AccessDenied` no passo "Credencial AWS (OIDC)", confira se rodou
-  a partir da `main` (dispatch de outra branch é recusado de propósito).
+- Se o deploy der `AccessDenied` no passo "Assume role AWS (OIDC)", confira se rodou
+  a partir da `main` (dispatch de outra branch é recusado de propósito) e se o
+  secret `AWS_DEPLOY_ROLE_ARN` existe.
 
 ### 3.2 Chave SSH de deploy (o CI entra na EC2 com ela)
 Gere um par **só para deploy** (não reutilize sua chave pessoal):
@@ -79,6 +82,8 @@ loginctl enable-linger ubuntu
 |---|---|
 | `DEPLOY_SSH_KEY` | conteúdo da chave **privada** `deploy_key` (§3.2) |
 | `DEPLOY_USER` | `ubuntu` |
+| `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::276571118320:role/orbix-github-deploy` (§3.1) |
+| `DEPLOY_SG_ID` | `sg-05f7c52296a319906` (SG da EC2 do Hub) |
 
 > GHCR não precisa de secret extra: o próprio `GITHUB_TOKEN` do workflow faz o login
 > na EC2 para puxar a imagem.
